@@ -100,6 +100,10 @@ class Screen(Polish,ForecastView,QWidget):
             for x,y in [(19,29),(31,18),(43,24)]: p.drawLine(x,y,x,37)
         p.end()
         return pic
+    def station_map(self):
+        from station import StationDialog
+        dialog=StationDialog(self)
+        dialog.exec();dialog.deleteLater()
     def build(self):
         for b,*_ in self.widgets: b.hide(); b.deleteLater()
         self.widgets=[]
@@ -126,34 +130,38 @@ class Screen(Polish,ForecastView,QWidget):
         if self.page==1:
             btn('停止服务' if self.on else '启动服务',1161,467,365,48,self.switch_service,not self.on)
         if self.page==2:
+            btn('设备配置',390,14,156,46,self.station_map,False,19)
             btn('选择目录',565,14,165,46,self.choose_data,False,19)
             btn('设置起点',745,14,165,46,self.choose_start,False,19)
             btn(str(SPEEDS[self.speed])+' 组/秒   ▾',52,295,195,52,self.choose_speed)
             btn('暂停发布' if self.play else '再次播放' if self.n==self.total else '继续发布',268,295,185,52,lambda:self.change(play=not self.play,restart=self.n==self.total),True)
             btn('重新回放',474,295,175,52,lambda:self.change(restart=True,play=True))
         if self.page==3:
+            btn("站点地图",602,14,176,46,self.station_map,False,19)
             btn("提醒偏好",802,14,176,46,self.preferences,False,19)
             btn("返回天气" if self.settings else "订阅设置",1380,400,151,46,lambda:self.change(settings=not self.settings),False,19)
             for i,t in enumerate(MET):
                 btn(t,694+i*110,403,101,43,lambda i=i:self.change(idx=i),self.idx==i,20)
                 if self.settings: btn('已订阅' if self.sub[i] else '已退订',1388,489+i*107,133,44,lambda i=i:self.toggle(i),self.sub[i],19)
         if self.page==4:
-            for i,label in enumerate(['历史数据','关联分析','温度预测','趋势对比']):
-                btn(label,26+i*157,100,145,48,lambda i=i:self.change(tab=i,offset=0),i==self.tab,20)
-            if not self.offline:
-                btn('跟随回放',1034,100,145,48,self.follow,not self.batch and not self.selection,19)
-                btn('冻结窗口',1192,100,145,48,lambda:self.change(batch=1,offset=0),bool(self.batch),19)
-            btn('批次与日期',1350,100,216,48,self.select_range,bool(self.selection),20)
+            btn('监测设备',570,14,172,46,self.station_map,False,19)
+            self.sync_forecast()
+            for i,(label,tab) in enumerate([('数据概览',4),('趋势分析',3),('温度预测',2),('数据管理',0)]):
+                btn(label,26+i*157,100,145,48,lambda tab=tab:self.change(tab=tab,offset=0),self.tab==tab or (tab==3 and self.tab==1),20)
+            source='历史数据' if self.selection or self.offline else '暂停更新' if self.batch else '实时接收'
+            btn('数据来源  /  '+source+'  ▾',1290,100,280,48,self.source_menu,False,19)
+            if self.tab in (1,3):
+                btn('变化趋势',42,190,148,44,lambda:self.change(tab=3),self.tab==3,19)
+                btn('参数关联',200,190,148,44,lambda:self.change(tab=1),self.tab==1,19)
             if self.tab in (0,3):
                 for i,label in enumerate(['原始','小时','日','月']):
                     btn(label,1105+i*114,191,101,42,lambda i=i:self.change(grain=i,offset=0),self.grain==i,19)
             if self.tab==0:
-                for x,label,delta in [(844,'最早',10**8),(958,'更早',7),(1072,'更新',-7),(1186,'最新',-10**8)]:
+                for x,label,delta in [(844,'首页',-10**8),(958,'上一页',-7),(1072,'下一页',7),(1186,'末页',10**8)]:
                     btn(label,x,800,104,46,lambda delta=delta:self.browse(delta),False,18)
-            if self.tab==2:
-                self.forecast_buttons()
-                if self.result:btn('导出测试结果',1325,800,218,46,self.save_predictions,False,19)
-            else:btn('导出当前数据',1325,800,218,46,self.export,False,19)
+                if not self.batch:btn('未齐记录',657,800,155,46,self.records_dialog,False,18)
+            if self.tab==2:self.forecast_buttons()
+            elif self.tab!=4:btn('导出当前数据',1325,800,218,46,self.export,False,19)
         self.layout_ui(); self.update()
     def export(self):
         summary=self.page==4 and self.tab in (0,3) and self.grain
@@ -324,20 +332,20 @@ class Screen(Polish,ForecastView,QWidget):
         self.hero('C'); t=self.text
         data=[self.readings(i) for i in range(3)]
         temp,hum,pressure=[v[-1][1] if v else None for v in data]
-        latest_age=time.monotonic()-max(self.updated) if any(self.updated) else 0
-        stale=latest_age>8 and self.on and any(data)
-        warn=self.warnings(temp,hum)
+        old=[bool(v) and time.monotonic()-self.updated[i]>8 for i,v in enumerate(data)]
+        stale=any(old)
+        warn=self.warnings(None if old[0] else temp,None if old[1] else hum)
         t(50,128,'站点 01   /   历史天气',22,BLUE)
         if stale or warn:
-            message='保留上次读数' if stale else '  ·  '.join(warn)+'提醒'
+            message='  ·  '.join(warn)+'提醒' if warn else '保留上次读数'
             self.p.setBrush(QColor('#362b21'));self.p.setPen(QPen(QColor('#996837'),1))
             self.p.drawRoundedRect(QRectF(353,96,276,46),12,12)
             t(376,127,'!    '+message,21,GOLD,True)
         t(47,238,f'{temp:g} °C' if temp!=None else '— °C',85,WHITE,True)
         t(420,191,'湿度   '+(f'{hum:g} %RH' if hum!=None else '—'),26)
         t(420,246,'气压   '+(f'{pressure:g} hPa' if pressure!=None else '—'),26)
-        latest=max((v[-1][0] for v in data if v),default='')
-        t(52,324,'已断开，等待恢复连接' if not self.on else '原始采集时间    '+latest if latest else '请在右侧订阅设置中开启指标' if not any(self.sub) else '正在等待站点发送数据',21,DIM)
+        latest='   '.join(MET[i]+' '+v[-1][0][5:]+(' (旧)' if old[i] else '') for i,v in enumerate(data) if v)
+        t(52,324,'已断开，等待恢复连接' if not self.on else latest if latest else '请在右侧订阅设置中开启指标' if not any(self.sub) else '正在等待站点发送数据',17,DIM)
         self.box(26,380,1040,493);self.box(1086,380,488,493)
         t(59,435,MET[self.idx]+'趋势   /   '+UNITS[self.idx],25,WHITE,True)
         t(1121,435,'关注的指标' if self.settings else '生活建议',25,WHITE,True)
@@ -349,7 +357,8 @@ class Screen(Polish,ForecastView,QWidget):
             t(1121,840,'选择天气页要显示的指标',19,DIM)
         else:
             advice=('暂无温度','开启温度订阅后查看建议' if not self.sub[0] else '等收到温度后再推荐穿搭')
-            if temp!=None:
+            if old[0]:advice=('温度未更新','等待新温度后再推荐穿搭')
+            elif temp!=None:
                 advice=next((title,msg) for limit,title,msg in [
                     (5,'寒冷','穿厚外套，搭配围巾和手套'),
                     (12,'较冷','建议穿毛衣，外搭保暖夹克'),
@@ -361,9 +370,9 @@ class Screen(Polish,ForecastView,QWidget):
             t(1120,563,advice[1],21)
             self.line(1120,594,414);self.line(1120,716,414)
             t(1120,642,'湿度感受',23,BLUE,True)
-            t(1120,682,'暂无湿度读数' if hum==None else '空气偏干，记得补水' if hum<40 else '湿度较高，衣物宜选透气面料' if hum>70 else '湿度适中，日常穿着即可',21)
+            t(1120,682,'湿度未更新' if old[1] else '暂无湿度读数' if hum==None else '空气偏干，记得补水' if hum<40 else '湿度较高，衣物宜选透气面料' if hum>70 else '湿度适中，日常穿着即可',21)
             t(1120,760,'近期温差',23,BLUE,True)
-            vals=[v for _,v in data[0]]
+            vals=[] if old[0] else [v for _,v in data[0]]
             t(1120,804,'等待温度变化' if len(vals)<2 else f'相差 {max(vals)-min(vals):.1f} °C，'+('建议分层穿搭' if max(vals)-min(vals)>6 else '温差不大'),21)
         rows=data[self.idx]
         if rows:
@@ -382,8 +391,11 @@ class Screen(Polish,ForecastView,QWidget):
     def analysis(self):
         t=self.text; raw=self.source_rows()
         desc=self.selection[1][:12] if self.selection else '冻结窗口' if self.batch else f'回放 {self.round_id:02}'
-        state=f'{len(raw):,} 组 · 已归档' if self.selection else f'{len(raw):,} / {self.expected:,} 组 · 缺 {self.missing}'
+        state=f'{len(raw):,} 组 · 已归档' if self.selection else f'{len(raw):,} 组 · 已暂停' if self.batch else f'{len(raw):,} / {self.expected:,} 组 · 待补 {self.missing}'
+        if not self.selection and not self.batch and self.overdue:state+=f' (超时 {self.overdue})'
         t(670,133,self.db_error or state,19,GOLD if self.db_error or self.missing and not self.selection else BLUE)
+        if self.tab==4:
+            self.overview(raw,desc);return
         if self.tab==2 and not raw:
             self.draw_predictions(desc);return
         if not raw:
@@ -395,7 +407,7 @@ class Screen(Polish,ForecastView,QWidget):
         rows=raw;cols=list(zip(*rows))
         if self.tab==1:
             self.box(26,179,1548,694)
-            t(61,236,'参数关联   /   Pearson 相关系数',26,WHITE,True)
+            t(400,223,'Pearson 相关系数',22,WHITE,True)
             t(910,235,f'点越亮，重复观测越多    ·    共 {len(rows):,} 组',19,DIM)
             for i,(a,b) in enumerate([(1,2),(1,3),(2,3)]):
                 x=76+i*505; u,v=cols[a],cols[b]
@@ -404,6 +416,7 @@ class Screen(Polish,ForecastView,QWidget):
                     t(x,495,'等待更多不同数值',20,DIM);continue
                 r=statistics.correlation(u,v);color=GOLD if r<0 else BLUE
                 t(x+236,303,f'r = {r:+.3f}',23,color)
+                t(x,335,'线性关系较弱' if abs(r)<.3 else ('同向变化' if r>0 else '反向变化'),17,color)
                 for j in range(5):
                     self.line(x+82,360+68*j,317)
                     t(x-8,366+j*68,f'{max(v)-(max(v)-min(v))*j/4:g}',16,DIM)
@@ -426,7 +439,7 @@ class Screen(Polish,ForecastView,QWidget):
         colors=[BLUE,'#68e5ae',GOLD]
         self.box(26,170,1548,83)
         text=f'{desc}    /    {raw[0][0][:10]}    —    {raw[-1][0][:10]}'
-        t(58,223,text,21)
+        t(58 if self.tab==0 else 375,223,text if self.tab==0 else text.split(" / ")[-1],19)
         t(844,223,f'{len(rows):,} '+('个时段 · 均值' if self.grain else '个采样点'),19,DIM)
         if self.tab==0:
             for i,name in enumerate(MET):

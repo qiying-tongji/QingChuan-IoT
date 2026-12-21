@@ -16,7 +16,13 @@ def features(rows):
                   *[rows[i-1][j]-rows[i-k][j] for j in (1,2,3) for k in (2,4,6)]])
     return asarray(x,dtype=float)
 
-def evaluate(rows):
+def infer(rows,models):
+    x=features(rows[-6:])
+    last=rows[-1][1]
+    return [last,sum(r[1] for r in rows[-3:])/3,
+            *(last+float(model.predict(x)[0]) for model in models)]
+
+def evaluate(rows,live=False):
     import numpy as np
     from sklearn.ensemble import RandomForestRegressor
     from sklearn.linear_model import LinearRegression
@@ -41,7 +47,11 @@ def evaluate(rows):
     chosen=int(val[:,1].argmin())
     pred=predict(cut,n+1)
     scores=metrics(pred[:-1]-temp[cut:,None])
-    return dict(n=n,split=split,cut=cut,validation=val.tolist(),chosen=chosen,
+    models=[]
+    if live:
+        for model in [LinearRegression(),RandomForestRegressor(n_estimators=64,max_depth=12,min_samples_leaf=6,random_state=42,n_jobs=1)]:
+            models.append(model.fit(X[:-1],y))
+    return dict(models=models,n=n,split=split,cut=cut,validation=val.tolist(),chosen=chosen,
                 scores=scores.tolist(),next=pred[-1].tolist(),first=rows[0][0],
                 points=[(r[0],r[1],*p) for r,p in zip(rows[cut:],pred[:-1].tolist())])
 

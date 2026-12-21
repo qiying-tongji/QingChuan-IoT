@@ -28,6 +28,7 @@ def supervise(w,config):
                     for r in 'CDB':w.focus_role(r)
                 if len(w.clients)!=3 or w.forwarded<60 or not all((folder/(k+'.txt')).exists() for k in 'BCD'):return
                 log(('OK',w.clients,w.received,w.forwarded));t.stop();w.close()
+            elif role in ('C','D') and (not w.site or not w.site_online):return
             elif role=='B' and w.acks or role=='C' and all(w.readings(i) for i in range(3)) or role=='D' and len(w.history)>=10:
                 log(('OK',w.state,w.n,w.seq,len(w.history),w.db_error));t.stop()
             else:return

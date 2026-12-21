@@ -5,6 +5,9 @@ from amqtt.mqtt.publish import PublishPacket
 import paho.mqtt.client as mqtt
 
 topics=['weather/'+k for k in ('temperature','humidity','pressure')]
+INFO='station/01/info'
+STATUS='station/01/status'
+channels=topics+[INFO,STATUS]
 events=queue.Queue()
 keys={r:secrets.token_hex(6) for r in 'BCD'}
 
@@ -34,7 +37,7 @@ class Service:
     async def serve(self):
         broker=Broker({'listeners':{'default':{'type':'tcp','bind':f'{self.host}:{self.port}'}},
             'plugins':{'network.Gate':{},
-            'amqtt.plugins.topic_checking.TopicAccessControlListPlugin':{'acl':{'C':topics,'D':topics},'publish_acl':{'B':topics}}}})
+            'amqtt.plugins.topic_checking.TopicAccessControlListPlugin':{'acl':{'C':channels,'D':channels},'publish_acl':{'B':channels}}}})
         await broker.start()
         events.put(('ready',))
         while not self.stop.is_set(): await asyncio.sleep(.1)
@@ -45,11 +48,12 @@ class Service:
 def connect(role,host,port,key,flags):
     c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,client_id='QingChuan-'+role,protocol=mqtt.MQTTv311)
     c.username_pw_set(role,key)
+    if role=="B":c.will_set(STATUS,"offline",qos=1,retain=True)
     def connected(c,u,f,rc,props):
         if rc.is_failure: events.put(('denied',)); return
         if role!='B':
             subs=[(topic,1) for i,topic in enumerate(topics) if flags[i]]
-            if subs: c.subscribe(subs)
+            c.subscribe(subs+[(INFO,1),(STATUS,1)])
         events.put(('up',))
     c.on_connect=connected
     c.on_connect_fail=lambda *_:events.put(('down',))
